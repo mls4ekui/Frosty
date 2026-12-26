@@ -1,4 +1,4 @@
-﻿<Window x:Class="Frosty.WelcomeWindow"
+<Window x:Class="Frosty.WelcomeWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -59,7 +59,12 @@
                                   Margin="8,0,8,0"
                                   Click="OnWelcomeLanguageClicked" />
                         <TextBlock Text="EN" Foreground="#38BDF8" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0" />
-                        <Button Style="{StaticResource CloseButtonStyle}" Click="OnCloseClick" />
+                        <Button Style="{StaticResource MinimizeButtonStyle}"
+                                Click="OnMinimizeClick"
+                                AutomationProperties.Name="Minimize wizard" />
+                        <Button Style="{StaticResource CloseButtonStyle}"
+                                Click="OnCloseClick"
+                                AutomationProperties.Name="Close wizard" />
                     </StackPanel>
                 </Grid>
             </Border>
@@ -234,7 +239,7 @@
                                         <TextBlock x:Name="WDensityLbl" Text="Плотность снегопада" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="DensityValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="DensitySlider" Minimum="100" Maximum="2500" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="DensitySlider" Minimum="100" Maximum="2500" TickFrequency="50" SmallChange="50" LargeChange="200" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -243,7 +248,7 @@
                                         <TextBlock x:Name="WSizeLbl" Text="Размер снежинок" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="SizeValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="SizeSlider" Minimum="0.5" Maximum="2.5" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="SizeSlider" Minimum="0.5" Maximum="2.5" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.3" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -252,7 +257,7 @@
                                         <TextBlock x:Name="WSpeedLbl" Text="Скорость падения" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="SpeedValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="SpeedSlider" Minimum="0.3" Maximum="3.0" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="SpeedSlider" Minimum="0.3" Maximum="3.0" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.3" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -261,7 +266,7 @@
                                         <TextBlock x:Name="WWindLbl" Text="Сила ветра" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="WindValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="WindSlider" Minimum="0.0" Maximum="4.0" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="WindSlider" Minimum="0.0" Maximum="4.0" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.5" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -278,7 +283,7 @@
                                         <TextBlock x:Name="WHeightLbl" Text="Максимальная высота сугробов" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="HeightValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="HeightSlider" Minimum="10" Maximum="95" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="HeightSlider" Minimum="10" Maximum="95" TickFrequency="1" SmallChange="2" LargeChange="10" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -287,7 +292,7 @@
                                         <TextBlock x:Name="WAccumLbl" Text="Скорость накопления" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="AccumValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="AccumSlider" Minimum="0.2" Maximum="3.0" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="AccumSlider" Minimum="0.2" Maximum="3.0" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.3" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -296,7 +301,7 @@
                                         <TextBlock x:Name="WSwayLbl" Text="Покачивание хлопьев" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="SwayValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="SwaySlider" Minimum="0.0" Maximum="2.5" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="SwaySlider" Minimum="0.0" Maximum="2.5" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.3" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <TextBlock x:Name="S4InterHdr" Text="ВЗАИМОДЕЙСТВИЕ" Foreground="#94A3B8" FontSize="11.5" FontWeight="SemiBold" Margin="2,6,0,8" />
@@ -336,7 +341,7 @@
                                         <TextBlock x:Name="WScatterPowLbl" Text="Сила разлёта" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="ScatterPowerValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="ScatterPowerSlider" Minimum="0.5" Maximum="2.5" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="ScatterPowerSlider" Minimum="0.5" Maximum="2.5" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.3" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -345,7 +350,7 @@
                                         <TextBlock x:Name="WGravityLbl" Text="Гравитация предметов" Style="{StaticResource SliderLabelStyle}" />
                                         <TextBlock x:Name="GravityValue" Style="{StaticResource SliderValueStyle}" />
                                     </Grid>
-                                    <Slider x:Name="GravitySlider" Minimum="0.5" Maximum="2.0" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
+                                    <Slider x:Name="GravitySlider" Minimum="0.5" Maximum="2.0" TickFrequency="0.1" SmallChange="0.1" LargeChange="0.3" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
@@ -364,7 +369,7 @@
                     <ScrollViewer x:Name="Step5Panel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0" Visibility="Collapsed">
                         <StackPanel>
                             <TextBlock x:Name="S5Title" Text="Поведение и система" Foreground="#F3F4F6" FontSize="21" FontWeight="Bold" />
-                            <TextBlock x:Name="S5Sub" Text="Последний шаг. Эти параметры действуют на рабочем столе (в предпросмотре виден только снег на панели задач)." Style="{StaticResource CardDescStyle}" FontSize="12.5" Margin="0,4,0,16" />
+                            <TextBlock x:Name="S5Sub" Text="Последний шаг. Эти параметры действуют на рабочем столе (в предпросмотре виден макет окна и панель задач)." Style="{StaticResource CardDescStyle}" FontSize="12.5" Margin="0,4,0,16" />
                             <Border Style="{StaticResource CardStyle}">
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
