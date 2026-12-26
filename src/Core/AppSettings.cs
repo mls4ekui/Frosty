@@ -1,5 +1,4 @@
-﻿using System.IO;
-using System.Reflection;
+using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -18,6 +17,25 @@ public enum MonitorMode
     AllMonitors = 0,
     PrimaryOnly = 1,
     SecondaryOnly = 2
+}
+
+internal static class ProcessMatcher
+{
+    private static readonly char[] Separators = { ',', ';', '\n', '\r' };
+
+    public static bool Matches(string procName, string csvList)
+    {
+        if (string.IsNullOrWhiteSpace(procName) || string.IsNullOrWhiteSpace(csvList))
+            return false;
+
+        foreach (string raw in csvList.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string clean = raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? raw[..^4] : raw;
+            if (string.Equals(procName, clean, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 }
 
 public static class SnowPresets
@@ -39,6 +57,7 @@ public static class SnowPresets
         s.WindMultiplier = v.Wind;
         s.MaxSnowHeight = v.Height;
         s.IsBlizzardMode = false;
+        s.ParticleStyle = ParticleStyle.Snow;
 
         if (preset == SnowPreset.Cyber)
             s.ColorTheme = SnowColorTheme.CyberpunkNeon;
@@ -48,7 +67,7 @@ public static class SnowPresets
 
     public static SnowPreset? Detect(AppSettings s)
     {
-        if (s.IsBlizzardMode) return null;
+        if (s.IsBlizzardMode || s.ParticleStyle != ParticleStyle.Snow) return null;
 
         bool neon = s.ColorTheme == SnowColorTheme.CyberpunkNeon;
         foreach (SnowPreset p in Enum.GetValues<SnowPreset>())
@@ -110,20 +129,53 @@ public sealed class AppSettings
     public bool EnableUiAnimations { get; set; } = true;
     public MonitorMode MonitorMode { get; set; } = MonitorMode.AllMonitors;
     public int TargetFps { get; set; } = 60;
-    public string FullscreenWhitelist { get; set; } = "chrome, msedge, firefox, opera, brave";
+    public string FullscreenWhitelist { get; set; } = "";
     public string ForcePauseProcesses { get; set; } = "";
 
     public AppSettings Clone() => (AppSettings)MemberwiseClone();
 
     public void CopyFrom(AppSettings other)
     {
-        foreach (PropertyInfo p in typeof(AppSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (p.CanRead && p.CanWrite)
-            {
-                p.SetValue(this, p.GetValue(other));
-            }
-        }
+        IsFirstRunCompleted = other.IsFirstRunCompleted;
+        IsEnglishLanguage = other.IsEnglishLanguage;
+        EnableAutoUpdate = other.EnableAutoUpdate;
+
+        ParticleCount = other.ParticleCount;
+        SizeMultiplier = other.SizeMultiplier;
+        SpeedMultiplier = other.SpeedMultiplier;
+        WindMultiplier = other.WindMultiplier;
+        WindChangeIntervalSeconds = other.WindChangeIntervalSeconds;
+        SwayAmplitudeMultiplier = other.SwayAmplitudeMultiplier;
+        MaxSnowHeight = other.MaxSnowHeight;
+        AccumulationRateMultiplier = other.AccumulationRateMultiplier;
+        IsBlizzardMode = other.IsBlizzardMode;
+        ColorTheme = other.ColorTheme;
+        ParticleStyle = other.ParticleStyle;
+
+        EnableSnowballCrafting = other.EnableSnowballCrafting;
+        EnableCursorScatter = other.EnableCursorScatter;
+        CursorScatterPower = other.CursorScatterPower;
+        ObjectGravityMultiplier = other.ObjectGravityMultiplier;
+        SnowballToughnessMultiplier = other.SnowballToughnessMultiplier;
+        EnableWindowOcclusion = other.EnableWindowOcclusion;
+        KeepSnowOnHiddenWindows = other.KeepSnowOnHiddenWindows;
+        AccumulateOnTaskbar = other.AccumulateOnTaskbar;
+        PauseInFullscreenGames = other.PauseInFullscreenGames;
+
+        EnableLivingSnowmen = other.EnableLivingSnowmen;
+        EnableWindowShakeShed = other.EnableWindowShakeShed;
+        WindowShakeThreshold = other.WindowShakeThreshold;
+        EnableScreenSplatters = other.EnableScreenSplatters;
+
+        EnablePowerSaving = other.EnablePowerSaving;
+        PowerSaveTimeoutSeconds = other.PowerSaveTimeoutSeconds;
+        EnableGlobalHotkeys = other.EnableGlobalHotkeys;
+
+        EnableUiAnimations = other.EnableUiAnimations;
+        MonitorMode = other.MonitorMode;
+        TargetFps = other.TargetFps;
+        FullscreenWhitelist = other.FullscreenWhitelist;
+        ForcePauseProcesses = other.ForcePauseProcesses;
     }
 
     private static string GetSettingsFilePath()
@@ -148,8 +200,21 @@ public sealed class AppSettings
             loaded.ClampValues();
             return loaded;
         }
-        catch
+        catch (JsonException ex)
         {
+            AppLogger.Error("Failed to parse settings.json; backing up corrupt file", ex);
+            try
+            {
+                File.Copy(path, path + ".corrupt", overwrite: true);
+            }
+            catch
+            {
+            }
+            return new AppSettings();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Failed to load settings.json", ex);
             return new AppSettings();
         }
     }
@@ -166,8 +231,9 @@ public sealed class AppSettings
             File.WriteAllText(tempPath, json);
             File.Move(tempPath, path, overwrite: true);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("Failed to save settings.json", ex);
         }
     }
 
@@ -187,6 +253,9 @@ public sealed class AppSettings
         WindowShakeThreshold = Math.Clamp(WindowShakeThreshold, 0.3f, 3.0f);
         PowerSaveTimeoutSeconds = Math.Clamp(PowerSaveTimeoutSeconds, 15.0f, 180.0f);
         if (TargetFps != 0 && TargetFps != 30 && TargetFps != 60) TargetFps = 60;
+        if (!Enum.IsDefined(ColorTheme)) ColorTheme = SnowColorTheme.ClassicWhite;
+        if (!Enum.IsDefined(ParticleStyle)) ParticleStyle = ParticleStyle.Snow;
+        if (!Enum.IsDefined(MonitorMode)) MonitorMode = MonitorMode.AllMonitors;
         FullscreenWhitelist ??= string.Empty;
         ForcePauseProcesses ??= string.Empty;
     }
@@ -226,7 +295,15 @@ public sealed class AppSettings
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RegistryRunKeyPath, writable: false);
-            return key?.GetValue(AppRegistryName) is string val && !string.IsNullOrWhiteSpace(val);
+            if (key?.GetValue(AppRegistryName) is not string val || string.IsNullOrWhiteSpace(val))
+                return false;
+
+            string? exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+                return true;
+
+            string cleaned = val.Trim().Trim('"');
+            return string.Equals(cleaned, exePath, StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
@@ -254,8 +331,9 @@ public sealed class AppSettings
                 key.DeleteValue(AppRegistryName, throwOnMissingValue: false);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("Failed to update Windows autostart registry entry", ex);
         }
     }
 }

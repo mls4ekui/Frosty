@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Frosty;
@@ -9,13 +9,14 @@ public static class NativeMethods
     public const int GWL_EXSTYLE = -20;
 
     public const int WS_POPUP = unchecked((int)0x80000000);
-    public const int WS_VISIBLE = 0x10000000;
+    public const int WS_CAPTION = 0x00C00000;
 
     public const int WS_EX_LAYERED = 0x00080000;
     public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
-    public const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
+
+    public const uint LWA_ALPHA = 0x00000002;
 
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
@@ -26,11 +27,8 @@ public static class NativeMethods
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOACTIVATE = 0x0010;
-    public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
 
-    public const int WM_ERASEBKGND = 0x0014;
-    public const int WM_HOTKEY = 0x0312;
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
     public const uint MOD_NOREPEAT = 0x4000;
@@ -47,7 +45,6 @@ public static class NativeMethods
     public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
     public const int DWMWCP_DONOTROUND = 1;
-    public const int DWMWCP_ROUND = 2;
     public const int DWMSBT_TRANSIENTWINDOW = 3;
 
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
@@ -76,15 +73,6 @@ public static class NativeMethods
         QUNS_ACCEPTS_NOTIFICATIONS = 5,
         QUNS_QUIET_TIME = 6,
         QUNS_APP = 7
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MARGINS
-    {
-        public int cxLeftWidth;
-        public int cxRightWidth;
-        public int cyTopHeight;
-        public int cyBottomHeight;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -170,6 +158,9 @@ public static class NativeMethods
     public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
     [DllImport("user32.dll")]
+    public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint pcrKey, out byte pbAlpha, out uint pdwFlags);
+
+    [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll")]
@@ -192,12 +183,6 @@ public static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
-
-    [DllImport("user32.dll")]
-    public static extern bool DestroyIcon(IntPtr hIcon);
-
-    [DllImport("dwmapi.dll")]
-    public static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
