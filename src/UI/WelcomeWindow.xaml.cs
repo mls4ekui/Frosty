@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
@@ -25,6 +25,7 @@ public partial class WelcomeWindow : Window
 
     private bool _autoStart;
     private bool _finished;
+    private bool _suppressApplyOnClose;
     private bool _isSyncing = true;
     private int _currentStep;
 
@@ -242,8 +243,8 @@ public partial class WelcomeWindow : Window
 
         S5Title.Text = Loc.Tr("Поведение и система", "Behavior & System");
         S5Sub.Text = Loc.Tr(
-            "Последний шаг. Эти параметры действуют на рабочем столе (в предпросмотре виден только снег на панели задач).",
-            "Final step. These settings apply to your desktop (the preview shows taskbar snow accumulation).");
+            "Последний шаг. Эти параметры действуют на рабочем столе (в предпросмотре виден макет окна и панель задач).",
+            "Final step. These settings apply to your desktop (the preview shows both a mock window and the taskbar).");
         WOcclTitle.Text = Loc.Tr("Снег ложится на окна", "Snow lands on windows");
         WOcclDesc.Text = Loc.Tr("Хлопья скрываются за окнами и копятся на их верхних краях.", "Snowflakes are occluded by foreground windows and pile up on top edges.");
         WTaskbarTitle.Text = Loc.Tr("Сугробы на панели задач", "Snowdrifts on taskbar");
@@ -382,6 +383,8 @@ public partial class WelcomeWindow : Window
         else if (WelcomeThemeConfetti.IsChecked == true) _settings.ColorTheme = SnowColorTheme.FestiveConfetti;
         else _settings.ColorTheme = SnowColorTheme.ClassicWhite;
 
+        _settings.ParticleStyle = ParticleStyle.Snow;
+
         _isSyncing = true;
         SyncPresetRadios();
         _isSyncing = false;
@@ -392,19 +395,45 @@ public partial class WelcomeWindow : Window
     {
         if (_isSyncing || !IsLoaded) return;
 
-        _settings.EnableSnowballCrafting = WelcomeCraftingToggle.IsChecked == true;
-        _settings.EnableScreenSplatters = WelcomeCraftingToggle.IsChecked == true;
-        _settings.EnableLivingSnowmen = WelcomeSnowmenToggle.IsChecked == true;
-        _settings.EnableCursorScatter = WelcomeScatterToggle.IsChecked == true;
-        _settings.EnableWindowShakeShed = WelcomeShakeToggle.IsChecked == true;
-
-        _settings.EnableWindowOcclusion = WelcomeOcclusionToggle.IsChecked == true;
-        _settings.AccumulateOnTaskbar = WelcomeTaskbarToggle.IsChecked == true;
-        _settings.PauseInFullscreenGames = WelcomeGamePauseToggle.IsChecked == true;
-        _settings.EnablePowerSaving = WelcomePowerSaveToggle.IsChecked == true;
-
-        _settings.EnableUiAnimations = WelcomeAnimationsToggle.IsChecked == true;
-        Motion.Enabled = _settings.EnableUiAnimations;
+        if (ReferenceEquals(sender, WelcomeCraftingToggle))
+        {
+            bool crafting = WelcomeCraftingToggle.IsChecked == true;
+            _settings.EnableSnowballCrafting = crafting;
+            _settings.EnableScreenSplatters = crafting;
+        }
+        else if (ReferenceEquals(sender, WelcomeSnowmenToggle))
+        {
+            _settings.EnableLivingSnowmen = WelcomeSnowmenToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomeScatterToggle))
+        {
+            _settings.EnableCursorScatter = WelcomeScatterToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomeShakeToggle))
+        {
+            _settings.EnableWindowShakeShed = WelcomeShakeToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomeOcclusionToggle))
+        {
+            _settings.EnableWindowOcclusion = WelcomeOcclusionToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomeTaskbarToggle))
+        {
+            _settings.AccumulateOnTaskbar = WelcomeTaskbarToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomeGamePauseToggle))
+        {
+            _settings.PauseInFullscreenGames = WelcomeGamePauseToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomePowerSaveToggle))
+        {
+            _settings.EnablePowerSaving = WelcomePowerSaveToggle.IsChecked == true;
+        }
+        else if (ReferenceEquals(sender, WelcomeAnimationsToggle))
+        {
+            _settings.EnableUiAnimations = WelcomeAnimationsToggle.IsChecked == true;
+            Motion.Enabled = _settings.EnableUiAnimations;
+        }
 
         ApplyToPreview();
     }
@@ -497,6 +526,17 @@ public partial class WelcomeWindow : Window
         else CompleteAndClose();
     }
 
+    public void CloseWithoutApplying()
+    {
+        _suppressApplyOnClose = true;
+        Close();
+    }
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
     private void OnCloseClick(object sender, RoutedEventArgs e)
     {
         Close();
@@ -523,7 +563,7 @@ public partial class WelcomeWindow : Window
             }
             _live.Save();
         }
-        else
+        else if (!_suppressApplyOnClose)
         {
             _live.Save();
         }
@@ -534,13 +574,13 @@ public partial class WelcomeWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        Finish(apply: _isFirstRun);
+        Finish(apply: !_suppressApplyOnClose && _isFirstRun);
         base.OnClosing(e);
     }
 
     private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton == MouseButton.Left)
+        if (e.ChangedButton == MouseButton.Left && e.LeftButton == MouseButtonState.Pressed)
         {
             DragMove();
         }
