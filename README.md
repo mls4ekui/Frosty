@@ -32,7 +32,20 @@
 Если вы хотите собрать проект самостоятельно:
 
 1. Установите **.NET 10 SDK**.
-2. Клонируйте репозиторий:
+2. Клонируйте репозиторий и перейдите в папку проекта:
    ```bash
    git clone https://github.com/mls4ekui/Frosty.git
+   cd Frosty
+   ```
+3. Запустите приложение из исходников:
+   ```bash
+   dotnet run --project src/Frosty.csproj
+   ```
+4. Запустите модульные тесты:
+   ```bash
+   dotnet test tests/Frosty.Tests/Frosty.Tests.csproj -c Release
+   ```
+5. Соберите однофайловый portable `Frosty.exe`:
+   ```bash
+   dotnet publish src/Frosty.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
    ```
