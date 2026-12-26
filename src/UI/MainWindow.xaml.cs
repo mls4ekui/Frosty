@@ -1,10 +1,8 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
-using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -32,7 +30,6 @@ public partial class MainWindow : Window
     private readonly StringBuilder _fgClassBuffer = new(128);
 
     private long _lastTicks;
-    private float _accumulatedDt;
     private bool _isClickThrough = true;
     private bool _isManuallyPaused;
     private bool _isFullscreenGameActive;
@@ -46,6 +43,8 @@ public partial class MainWindow : Window
     private int _physY;
     private int _physW;
     private int _physH;
+
+    public bool HotkeysRegistrationFailed { get; private set; }
 
     public MainWindow()
     {
@@ -73,6 +72,10 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _settings = AppSettings.Load();
+        Loc.SetLanguage(_settings.IsEnglishLanguage);
+        Motion.Enabled = _settings.EnableUiAnimations;
+
         ReadVirtualScreenMetrics();
 
         _overlay = new NativeOverlayWindow(_physX, _physY, _physW, _physH);
@@ -86,16 +89,10 @@ public partial class MainWindow : Window
 
         _dragCompanion = new DragCompanionWindow(_physX, _physY);
 
-        _settings = AppSettings.Load();
-        Loc.SetLanguage(_settings.IsEnglishLanguage);
-        Motion.Enabled = _settings.EnableUiAnimations;
         _windowTracker = new WindowTrackerService(_hwnd, _physX, _physY, _physW, _physH);
         _engine = new SnowSimulationEngine(_physX, _physY, _physW, _physH, _windowTracker);
         _settings.ApplyToEngine(_engine);
         _overlay.SetTargetFps(_settings.TargetFps);
-        ApplyVirtualScreenGeometry();
-        _windowTracker.UpdateScreenBounds(_physX, _physY, _physW, _physH);
-        _engine.UpdateScreenBounds(_physX, _physY, _physW, _physH);
 
         _windowTracker.ActiveWindowMoved += OnActiveWindowMovedByOs;
         _windowTracker.DraggedWindowPositionChanged += OnDraggedWindowPositionChanged;
@@ -109,7 +106,7 @@ public partial class MainWindow : Window
             onExit: () =>
             {
                 _isShuttingDown = true;
-                _welcomeWindow?.Close();
+                _welcomeWindow?.CloseWithoutApplying();
                 _settingsWindow?.ForceClose();
                 Close();
             },
@@ -143,6 +140,15 @@ public partial class MainWindow : Window
         }
     }
 
+    public void ActivateFromSecondInstance()
+    {
+        if (_isShuttingDown) return;
+        if (_isWizardActive)
+            ShowWelcomeWindow();
+        else
+            ShowSettingsWindow();
+    }
+
     private void OnDraggedWindowPositionChanged(IntPtr hwnd, int localLeft, int localTop, int localRight, bool ended)
     {
         if (ended || _engine == null || _isManuallyPaused || _isFullscreenGameActive || _isSessionLocked || _isWizardActive)
@@ -160,7 +166,7 @@ public partial class MainWindow : Window
         if (_isShuttingDown) return;
 
         UpdateInfo? info = await AutoUpdater.CheckForUpdatesAsync();
-        if (info == null || _isShuttingDown) return;
+        if (info == null || _isShuttingDown || _isFullscreenGameActive || _isSessionLocked) return;
 
         var res = System.Windows.MessageBox.Show(
             Loc.Tr(
@@ -410,7 +416,7 @@ public partial class MainWindow : Window
             _engine?.UpdateScreenBounds(_physX, _physY, _physW, _physH);
         }
 
-        if (!_settings.PauseInFullscreenGames && _isFullscreenGameActive)
+        if (!_settings.PauseInFullscreenGames && _isFullscreenGameActive && !IsForcePausedByProcess())
         {
             _isFullscreenGameActive = false;
         }
@@ -447,12 +453,21 @@ public partial class MainWindow : Window
             bool sOk = NativeMethods.RegisterHotKey(_hwnd, HotkeyIdTogglePause, mods, NativeMethods.VK_S);
             bool cOk = NativeMethods.RegisterHotKey(_hwnd, HotkeyIdClearSnow, mods, NativeMethods.VK_C);
             _hotkeysRegistered = sOk || cOk;
+            HotkeysRegistrationFailed = !sOk || !cOk;
+            if (HotkeysRegistrationFailed)
+            {
+                AppLogger.Info($"Global hotkey registration failed or partial: Ctrl+Alt+S={sOk}, Ctrl+Alt+C={cOk}");
+            }
         }
-        else if (!_settings.EnableGlobalHotkeys && _hotkeysRegistered)
+        else if (!_settings.EnableGlobalHotkeys)
         {
-            NativeMethods.UnregisterHotKey(_hwnd, HotkeyIdTogglePause);
-            NativeMethods.UnregisterHotKey(_hwnd, HotkeyIdClearSnow);
-            _hotkeysRegistered = false;
+            if (_hotkeysRegistered)
+            {
+                NativeMethods.UnregisterHotKey(_hwnd, HotkeyIdTogglePause);
+                NativeMethods.UnregisterHotKey(_hwnd, HotkeyIdClearSnow);
+                _hotkeysRegistered = false;
+            }
+            HotkeysRegistrationFailed = false;
         }
     }
 
@@ -472,21 +487,13 @@ public partial class MainWindow : Window
     {
         if (_isSessionLocked) return;
 
-        if (!_settings.PauseInFullscreenGames)
-        {
-            if (_isFullscreenGameActive)
-            {
-                _isFullscreenGameActive = false;
-                UpdateSimulationRunningState();
-            }
-            return;
-        }
+        bool shouldAutoPause = _settings.PauseInFullscreenGames
+            ? DetectFullscreenOrBorderlessApp()
+            : IsForcePausedByProcess();
 
-        bool isGameOrFullscreen = DetectFullscreenOrBorderlessApp();
-
-        if (_isFullscreenGameActive != isGameOrFullscreen)
+        if (_isFullscreenGameActive != shouldAutoPause)
         {
-            _isFullscreenGameActive = isGameOrFullscreen;
+            _isFullscreenGameActive = shouldAutoPause;
             UpdateSimulationRunningState();
         }
 
@@ -496,22 +503,43 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool IsForcePausedByProcess()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.ForcePauseProcesses))
+            return false;
+
+        IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+        if (fgHwnd == IntPtr.Zero || fgHwnd == _hwnd)
+            return false;
+
+        NativeMethods.GetWindowThreadProcessId(fgHwnd, out uint fgPid);
+        if (fgPid == _ownProcessId)
+            return false;
+
+        string? procName = TryGetProcessName((int)fgPid);
+        return !string.IsNullOrEmpty(procName) && ProcessMatcher.Matches(procName, _settings.ForcePauseProcesses);
+    }
+
     private bool DetectFullscreenOrBorderlessApp()
     {
-        IntPtr earlyFg = NativeMethods.GetForegroundWindow();
-        if (earlyFg != IntPtr.Zero && earlyFg != _hwnd)
+        IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+        if (fgHwnd != IntPtr.Zero && fgHwnd != _hwnd)
         {
-            NativeMethods.GetWindowThreadProcessId(earlyFg, out uint earlyPid);
-            if (earlyPid != _ownProcessId)
+            NativeMethods.GetWindowThreadProcessId(fgHwnd, out uint fgPid);
+            if (fgPid != _ownProcessId)
             {
-                string? earlyName = TryGetProcessName((int)earlyPid);
-                if (!string.IsNullOrEmpty(earlyName))
+                string? fgProcName = TryGetProcessName((int)fgPid);
+                if (!string.IsNullOrEmpty(fgProcName))
                 {
-                    if (MatchesProcessList(earlyName, _settings.ForcePauseProcesses))
+                    if (ProcessMatcher.Matches(fgProcName, _settings.ForcePauseProcesses))
                         return true;
-                    if (MatchesProcessList(earlyName, _settings.FullscreenWhitelist))
+                    if (ProcessMatcher.Matches(fgProcName, _settings.FullscreenWhitelist))
                         return false;
                 }
+            }
+            else
+            {
+                return false;
             }
         }
 
@@ -524,28 +552,18 @@ public partial class MainWindow : Window
             }
         }
 
-        IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
         if (fgHwnd == IntPtr.Zero || fgHwnd == _hwnd)
             return false;
 
-        if (NativeMethods.IsZoomed(fgHwnd))
-            return false;
-
-        NativeMethods.GetWindowThreadProcessId(fgHwnd, out uint fgPid);
-        if (fgPid == _ownProcessId)
-            return false;
-
-        string? fgProcName = TryGetProcessName((int)fgPid);
-        if (!string.IsNullOrEmpty(fgProcName))
-        {
-            if (MatchesProcessList(fgProcName, _settings.ForcePauseProcesses))
-                return true;
-            if (MatchesProcessList(fgProcName, _settings.FullscreenWhitelist))
-                return false;
-        }
-
         if (!NativeMethods.IsWindowVisible(fgHwnd) || NativeMethods.IsIconic(fgHwnd))
             return false;
+
+        if (NativeMethods.IsZoomed(fgHwnd))
+        {
+            int style = NativeMethods.GetWindowLong(fgHwnd, NativeMethods.GWL_STYLE);
+            if ((style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION)
+                return false;
+        }
 
         _fgClassBuffer.Clear();
         if (NativeMethods.GetClassName(fgHwnd, _fgClassBuffer, _fgClassBuffer.Capacity) > 0)
@@ -577,12 +595,10 @@ public partial class MainWindow : Window
 
         NativeMethods.RECT monRect = monInfo.rcMonitor;
 
-        bool coversMonitor = winRect.Left <= monRect.Left &&
-                             winRect.Top <= monRect.Top &&
-                             winRect.Right >= monRect.Right &&
-                             winRect.Bottom >= monRect.Bottom;
-
-        return coversMonitor;
+        return winRect.Left <= monRect.Left &&
+               winRect.Top <= monRect.Top &&
+               winRect.Right >= monRect.Right &&
+               winRect.Bottom >= monRect.Bottom;
     }
 
     private static string? TryGetProcessName(int pid)
@@ -596,18 +612,6 @@ public partial class MainWindow : Window
         {
             return null;
         }
-    }
-
-    private static bool MatchesProcessList(string procName, string csvList)
-    {
-        if (string.IsNullOrWhiteSpace(csvList)) return false;
-        foreach (string raw in csvList.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            string clean = raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? raw[..^4] : raw;
-            if (string.Equals(procName, clean, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
     }
 
     private void UpdateSimulationRunningState()
@@ -659,7 +663,6 @@ public partial class MainWindow : Window
             _engine?.NotifyResume();
             _overlay.SetLowPowerMode(false);
             _lastTicks = _stopwatch.ElapsedTicks;
-            _accumulatedDt = 0f;
 
             if (!_isRenderingSubscribed)
             {
@@ -674,8 +677,7 @@ public partial class MainWindow : Window
         if (_engine == null || _hwnd == IntPtr.Zero || _isManuallyPaused || _isFullscreenGameActive || _isSessionLocked || _isWizardActive)
             return;
 
-        if (IsUiWindowOpen(_settingsWindow) ||
-            IsUiWindowOpen(_welcomeWindow) ||
+        if (IsUiWindowOpen(_welcomeWindow) ||
             (_trayService != null && _trayService.TryGetVisibleMenuBounds(out _)))
         {
             SetClickThrough(true);
@@ -751,10 +753,7 @@ public partial class MainWindow : Window
         float dt = (float)(currentTicks - _lastTicks) / Stopwatch.Frequency;
         _lastTicks = currentTicks;
 
-        if (dt > 0.066f) dt = 0.066f;
-        if (dt < 0.0005f) dt = 0.0005f;
-
-        _accumulatedDt += dt;
+        float stepDt = Math.Clamp(dt, 0.0005f, 0.066f);
 
         bool isLeftMouseButtonHeld = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
         if (isLeftMouseButtonHeld)
@@ -764,9 +763,6 @@ public partial class MainWindow : Window
 
         bool sleep = _engine.IsInPowerSaveSleep && !isLeftMouseButtonHeld;
         _overlay.SetLowPowerMode(sleep);
-
-        float stepDt = Math.Clamp(_accumulatedDt, 0.0005f, 0.066f);
-        _accumulatedDt = 0f;
 
         SyncExclusionZonesToEngine();
         _engine.Update(stepDt);
@@ -801,6 +797,9 @@ public partial class MainWindow : Window
             NativeMethods.UnregisterHotKey(_hwnd, HotkeyIdClearSnow);
             _hotkeysRegistered = false;
         }
+
+        _welcomeWindow?.CloseWithoutApplying();
+        _settingsWindow?.ForceClose();
 
         _overlay?.StopFrameLoop();
         _isRenderingSubscribed = false;

@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -225,7 +226,14 @@ public partial class SettingsWindow : Window
         BlacklistTitleText.Text = Loc.Tr("Всегда ставить на паузу (даже в оконном режиме, через запятую):", "Force pause (even in windowed mode, comma-separated):");
 
         HotkeysCardTitleText.Text = Loc.Tr("Глобальные горячие клавиши", "Global hotkeys");
-        HotkeysCardDescText.Text = Loc.Tr("Ctrl + Alt + S (пауза/возобновление) и Ctrl + Alt + C (очистить весь снег)", "Ctrl + Alt + S (pause/resume) and Ctrl + Alt + C (clear all snow)");
+        string hotkeyDesc = Loc.Tr("Ctrl + Alt + S (пауза/возобновление) и Ctrl + Alt + C (очистить весь снег)", "Ctrl + Alt + S (pause/resume) and Ctrl + Alt + C (clear all snow)");
+        if (_settings.EnableGlobalHotkeys && System.Windows.Application.Current?.MainWindow is MainWindow mw && mw.HotkeysRegistrationFailed)
+        {
+            hotkeyDesc += Loc.Tr(
+                "\nВнимание: одна или несколько клавиш заняты другой программой.",
+                "\nWarning: one or more hotkeys are already in use by another app.");
+        }
+        HotkeysCardDescText.Text = hotkeyDesc;
 
         ClearAllSnowBtnText.Text = Loc.Tr("Очистить весь снег", "Clear all snow");
         ClearSnowmenBtnText.Text = Loc.Tr("Удалить снеговиков", "Remove snowmen");
@@ -251,6 +259,8 @@ public partial class SettingsWindow : Window
     private void SyncUiFromSettings()
     {
         _isInitializing = true;
+
+        _akEasterEggActive = _engine.IsAk47EasterEggActive;
 
         ParticleCountSlider.Value = _settings.ParticleCount;
         SizeSlider.Value = _settings.SizeMultiplier;
@@ -301,11 +311,17 @@ public partial class SettingsWindow : Window
             case SnowColorTheme.FestiveConfetti: ThemeConfettiRadio.IsChecked = true; break;
             default: ThemeWhiteRadio.IsChecked = true; break;
         }
-        ColorGammaCard.Opacity = _settings.ParticleStyle == ParticleStyle.Snow ? 1.0 : 0.45;
+        bool isSnow = _settings.ParticleStyle == ParticleStyle.Snow;
+        ColorGammaCard.IsEnabled = isSnow;
+        ColorGammaCard.Opacity = isSnow ? 1.0 : 0.45;
 
         if (_settings.TargetFps == 30) Fps30Radio.IsChecked = true;
         else if (_settings.TargetFps == 0) FpsNativeRadio.IsChecked = true;
         else Fps60Radio.IsChecked = true;
+
+        bool hasSecondary = System.Windows.Forms.Screen.AllScreens.Length > 1;
+        MonitorSecondaryRadio.IsEnabled = hasSecondary;
+        MonitorSecondaryRadio.Opacity = hasSecondary ? 1.0 : 0.45;
 
         switch (_settings.MonitorMode)
         {
@@ -358,17 +374,19 @@ public partial class SettingsWindow : Window
     private void UpdateSliderLabels()
     {
         string secUnit = Loc.Tr("сек", "s");
-        if (ParticleCountLabel != null) ParticleCountLabel.Text = ((int)Math.Round(ParticleCountSlider.Value)).ToString();
-        if (SizeLabel != null) SizeLabel.Text = $"{SizeSlider.Value:F1}x";
-        if (SpeedLabel != null) SpeedLabel.Text = $"{SpeedSlider.Value:F1}x";
-        if (WindLabel != null) WindLabel.Text = $"{WindSlider.Value:F1}x";
-        if (WindIntervalLabel != null) WindIntervalLabel.Text = $"{WindIntervalSlider.Value:F1} {secUnit}";
-        if (SwayLabel != null) SwayLabel.Text = $"{SwaySlider.Value:F1}x";
-        if (SnowHeightLabel != null) SnowHeightLabel.Text = $"{(int)Math.Round(SnowHeightSlider.Value)} px";
-        if (AccumRateLabel != null) AccumRateLabel.Text = $"{AccumRateSlider.Value:F1}x";
+        CultureInfo inv = CultureInfo.InvariantCulture;
 
-        if (CursorPowerLabel != null) CursorPowerLabel.Text = $"{CursorPowerSlider.Value:F1}x";
-        if (GravityLabel != null) GravityLabel.Text = $"{GravitySlider.Value:F1}x";
+        if (ParticleCountLabel != null) ParticleCountLabel.Text = ((int)Math.Round(ParticleCountSlider.Value)).ToString(inv);
+        if (SizeLabel != null) SizeLabel.Text = $"{SizeSlider.Value.ToString("F1", inv)}x";
+        if (SpeedLabel != null) SpeedLabel.Text = $"{SpeedSlider.Value.ToString("F1", inv)}x";
+        if (WindLabel != null) WindLabel.Text = $"{WindSlider.Value.ToString("F1", inv)}x";
+        if (WindIntervalLabel != null) WindIntervalLabel.Text = $"{WindIntervalSlider.Value.ToString("F1", inv)} {secUnit}";
+        if (SwayLabel != null) SwayLabel.Text = $"{SwaySlider.Value.ToString("F1", inv)}x";
+        if (SnowHeightLabel != null) SnowHeightLabel.Text = $"{((int)Math.Round(SnowHeightSlider.Value)).ToString(inv)} px";
+        if (AccumRateLabel != null) AccumRateLabel.Text = $"{AccumRateSlider.Value.ToString("F1", inv)}x";
+
+        if (CursorPowerLabel != null) CursorPowerLabel.Text = $"{CursorPowerSlider.Value.ToString("F1", inv)}x";
+        if (GravityLabel != null) GravityLabel.Text = $"{GravitySlider.Value.ToString("F1", inv)}x";
 
         if (ShakeThresholdLabel != null)
         {
@@ -376,7 +394,7 @@ public partial class SettingsWindow : Window
             string desc = s < 0.7
                 ? Loc.Tr("Лёгкая", "Light")
                 : (s > 1.8 ? Loc.Tr("Очень сильная", "Very strong") : (s > 1.3 ? Loc.Tr("Сильная", "Strong") : Loc.Tr("Обычная", "Normal")));
-            ShakeThresholdLabel.Text = $"{desc} ({s:F1}x)";
+            ShakeThresholdLabel.Text = $"{desc} ({s.ToString("F1", inv)}x)";
         }
 
         if (ToughnessLabel != null)
@@ -385,10 +403,10 @@ public partial class SettingsWindow : Window
             string desc = t < 0.75
                 ? Loc.Tr("Хрупкие", "Fragile")
                 : (t > 2.2 ? Loc.Tr("Неразбиваемые", "Unbreakable") : Loc.Tr("Обычные", "Normal"));
-            ToughnessLabel.Text = $"{desc} ({t:F1}x)";
+            ToughnessLabel.Text = $"{desc} ({t.ToString("F1", inv)}x)";
         }
 
-        if (PowerTimeoutLabel != null) PowerTimeoutLabel.Text = $"{(int)Math.Round(PowerTimeoutSlider.Value)} {secUnit}";
+        if (PowerTimeoutLabel != null) PowerTimeoutLabel.Text = $"{((int)Math.Round(PowerTimeoutSlider.Value)).ToString(inv)} {secUnit}";
     }
 
     private void OnNavTabChecked(object sender, RoutedEventArgs e)
@@ -415,7 +433,11 @@ public partial class SettingsWindow : Window
     private void OnSliderValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         ApplySliderChange(sender);
-        if (!_isInitializing) UpdatePresetRadios();
+        if (!_isInitializing)
+        {
+            UpdatePresetRadios();
+            _onSettingsChanged();
+        }
     }
 
     private void ApplySliderChange(object sender)
@@ -581,6 +603,11 @@ public partial class SettingsWindow : Window
         _saveDebounceTimer.Stop();
         _settings.Save();
         _onSettingsChanged();
+
+        if (ReferenceEquals(sender, HotkeysToggle))
+        {
+            ApplyLocalization();
+        }
     }
 
     private void OnThemeRadioChecked(object sender, RoutedEventArgs e)
@@ -598,8 +625,11 @@ public partial class SettingsWindow : Window
         else if (StyleEmbersRadio.IsChecked == true) _settings.ParticleStyle = ParticleStyle.Embers;
         else _settings.ParticleStyle = ParticleStyle.Snow;
 
-        ColorGammaCard.Opacity = _settings.ParticleStyle == ParticleStyle.Snow ? 1.0 : 0.45;
+        bool isSnow = _settings.ParticleStyle == ParticleStyle.Snow;
+        ColorGammaCard.IsEnabled = isSnow;
+        ColorGammaCard.Opacity = isSnow ? 1.0 : 0.45;
         _engine.SetParticleStyle(_settings.ParticleStyle);
+        UpdatePresetRadios();
         _saveDebounceTimer.Stop();
         _settings.Save();
         _onSettingsChanged();
@@ -735,10 +765,15 @@ public partial class SettingsWindow : Window
 
     private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton == MouseButton.Left)
+        if (e.ChangedButton == MouseButton.Left && e.LeftButton == MouseButtonState.Pressed)
         {
             DragMove();
         }
+    }
+
+    private void OnMinimizeButtonClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
     }
 
     private void OnLivingSnowmenCardClick(object sender, MouseButtonEventArgs e)

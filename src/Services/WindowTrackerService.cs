@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -25,15 +25,6 @@ public struct TrackedSurface
 
 public sealed class WindowTrackerService : IWindowTracker, IDisposable
 {
-    private struct WindowMargin
-    {
-        public int Left;
-        public int Right;
-        public int Top;
-        public int Bottom;
-        public bool IsTaskbar;
-    }
-
     private readonly IntPtr _overlayHwnd;
     private readonly uint _ownPid;
 
@@ -43,15 +34,13 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
     private int _screenHeight;
 
     private readonly List<TrackedSurface> _surfaces = new(64);
-    private readonly Dictionary<IntPtr, WindowMargin> _marginCache = new(128);
     private readonly HashSet<IntPtr> _minimizingOrHiddenHwnds = new(64);
     private readonly StringBuilder _classNameBuffer = new(128);
 
     private readonly NativeMethods.EnumWindowsProc _enumProc;
     private readonly NativeMethods.WinEventDelegate _winEventDelegate;
+    private readonly IntPtr[] _eventHooks = new IntPtr[6];
 
-    private IntPtr _systemEventHook;
-    private IntPtr _objectEventHook;
     private IntPtr _movingHwnd;
     private int _movingInitWidth;
     private int _movingInitHeight;
@@ -63,7 +52,6 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
     public IntPtr ActivelyDraggedWindow => (_movingHwnd != IntPtr.Zero && !_isResizingMove) ? _movingHwnd : IntPtr.Zero;
 
     public event Action? ActiveWindowMoved;
-                                                                                                                                         
     public event Action<IntPtr, int, int, int, bool>? DraggedWindowPositionChanged;
 
     public WindowTrackerService(IntPtr overlayHwnd, int originX, int originY, int screenWidth, int screenHeight)
@@ -80,23 +68,35 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
 
         uint flags = NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS;
 
-        _systemEventHook = NativeMethods.SetWinEventHook(
+        _eventHooks[0] = NativeMethods.SetWinEventHook(
             NativeMethods.EVENT_SYSTEM_FOREGROUND,
-            NativeMethods.EVENT_SYSTEM_MINIMIZEEND,
-            IntPtr.Zero,
-            _winEventDelegate,
-            0,
-            0,
-            flags);
+            NativeMethods.EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero, _winEventDelegate, 0, 0, flags);
 
-        _objectEventHook = NativeMethods.SetWinEventHook(
+        _eventHooks[1] = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_SYSTEM_MOVESIZESTART,
+            NativeMethods.EVENT_SYSTEM_MOVESIZEEND,
+            IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+
+        _eventHooks[2] = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_SYSTEM_MINIMIZESTART,
+            NativeMethods.EVENT_SYSTEM_MINIMIZEEND,
+            IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+
+        _eventHooks[3] = NativeMethods.SetWinEventHook(
             NativeMethods.EVENT_OBJECT_DESTROY,
+            NativeMethods.EVENT_OBJECT_HIDE,
+            IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+
+        _eventHooks[4] = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+
+        _eventHooks[5] = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_CLOAKED,
             NativeMethods.EVENT_OBJECT_UNCLOAKED,
-            IntPtr.Zero,
-            _winEventDelegate,
-            0,
-            0,
-            flags);
+            IntPtr.Zero, _winEventDelegate, 0, 0, flags);
 
         FullEnumWindows();
     }
@@ -126,10 +126,19 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
 
         switch (eventType)
         {
+            case NativeMethods.EVENT_OBJECT_DESTROY:
+                _minimizingOrHiddenHwnds.Remove(hwnd);
+                if (_movingHwnd == hwnd)
+                {
+                    _movingHwnd = IntPtr.Zero;
+                    DraggedWindowPositionChanged?.Invoke(hwnd, 0, 0, 0, true);
+                }
+                _needsFullEnum = true;
+                break;
+
             case NativeMethods.EVENT_SYSTEM_MINIMIZESTART:
             case NativeMethods.EVENT_OBJECT_HIDE:
             case NativeMethods.EVENT_OBJECT_CLOAKED:
-            case NativeMethods.EVENT_OBJECT_DESTROY:
                 _minimizingOrHiddenHwnds.Add(hwnd);
                 if (_movingHwnd == hwnd)
                 {
@@ -195,8 +204,8 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
                             DraggedWindowPositionChanged?.Invoke(hwnd, l, t, r, false);
                         }
                     }
+                    ActiveWindowMoved?.Invoke();
                 }
-                ActiveWindowMoved?.Invoke();
                 break;
         }
     }
@@ -243,7 +252,6 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
         _originY = originY;
         _screenWidth = Math.Max(1, width);
         _screenHeight = Math.Max(1, height);
-        _marginCache.Clear();
         _needsFullEnum = true;
     }
 
@@ -321,29 +329,27 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
     }
 
     private void FullEnumWindows()
-{
-    _surfaces.Clear();
-
-    if (_marginCache.Count > 250) _marginCache.Clear();
-    if (_minimizingOrHiddenHwnds.Count > 128) _minimizingOrHiddenHwnds.Clear();
-
-    NativeMethods.EnumWindows(_enumProc, IntPtr.Zero);
-	
-    IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
-    if (fgHwnd != IntPtr.Zero && fgHwnd != _overlayHwnd && !_minimizingOrHiddenHwnds.Contains(fgHwnd))
     {
-        for (int i = 0; i < _surfaces.Count; i++)
-        {
-            if (_surfaces[i].Handle == fgHwnd)
-                return;
-        }
+        _surfaces.Clear();
+        _minimizingOrHiddenHwnds.RemoveWhere(h => !NativeMethods.IsWindow(h));
 
-        if (TryBuildSurface(fgHwnd, allowIgnoreTransparentFlag: true, out TrackedSurface newFgSurf) && !newFgSurf.IsTaskbar)
+        NativeMethods.EnumWindows(_enumProc, IntPtr.Zero);
+
+        IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+        if (fgHwnd != IntPtr.Zero && fgHwnd != _overlayHwnd && !_minimizingOrHiddenHwnds.Contains(fgHwnd))
         {
-            _surfaces.Insert(0, newFgSurf);
+            for (int i = 0; i < _surfaces.Count; i++)
+            {
+                if (_surfaces[i].Handle == fgHwnd)
+                    return;
+            }
+
+            if (TryBuildSurface(fgHwnd, allowIgnoreTransparentFlag: true, out TrackedSurface newFgSurf) && !newFgSurf.IsTaskbar)
+            {
+                _surfaces.Insert(0, newFgSurf);
+            }
         }
     }
-}
 
     private bool EnumWindowCallback(IntPtr hWnd, IntPtr lParam)
     {
@@ -362,10 +368,16 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
         if (_minimizingOrHiddenHwnds.Contains(hWnd)) return false;
         if (!NativeMethods.IsWindowVisible(hWnd) || NativeMethods.IsIconic(hWnd)) return false;
 
-        if (!allowIgnoreTransparentFlag)
+        int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+        if (!allowIgnoreTransparentFlag && (exStyle & NativeMethods.WS_EX_TRANSPARENT) != 0)
+            return false;
+
+        if ((exStyle & NativeMethods.WS_EX_LAYERED) != 0 &&
+            NativeMethods.GetLayeredWindowAttributes(hWnd, out _, out byte alpha, out uint lwaFlags) &&
+            (lwaFlags & NativeMethods.LWA_ALPHA) != 0 &&
+            alpha == 0)
         {
-            int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
-            if ((exStyle & NativeMethods.WS_EX_TRANSPARENT) != 0) return false;
+            return false;
         }
 
         if (NativeMethods.DwmGetWindowAttribute(hWnd, NativeMethods.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
@@ -434,39 +446,7 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
         localLeft = localTop = localRight = localBottom = 0;
         isTopDocked = false;
 
-        if (!NativeMethods.GetWindowRect(hWnd, out NativeMethods.RECT rawRect))
-            return false;
-
-        bool isMaximized = !isTaskbar && NativeMethods.IsZoomed(hWnd);
-
-        if (!_marginCache.TryGetValue(hWnd, out WindowMargin m))
-        {
-            m = ComputeWindowMargin(hWnd, in rawRect, isTaskbar);
-            _marginCache[hWnd] = m;
-        }
-
-        localLeft = (rawRect.Left + m.Left) - _originX;
-        localRight = (rawRect.Right - m.Right) - _originX;
-        localTop = (rawRect.Top + m.Top) - _originY;
-        localBottom = (rawRect.Bottom - m.Bottom) - _originY;
-
-        int width = localRight - localLeft;
-        int height = localBottom - localTop;
-
-        if (isTaskbar ? (width < 20 || height < 20) : (width < 80 || height < 20)) return false;
-        if (localRight <= 0 || localLeft >= _screenWidth || localBottom <= 0 || localTop >= _screenHeight)
-            return false;
-
-        bool coversScreen = width >= _screenWidth - 40 && height >= _screenHeight - 80;
-        isTopDocked = !isTaskbar && (isMaximized || coversScreen);
-
-        return true;
-    }
-
-    private static WindowMargin ComputeWindowMargin(IntPtr hWnd, in NativeMethods.RECT rawRect, bool isTaskbar)
-    {
-        int marginLeft = 0, marginRight = 0, marginTop = 0, marginBottom = 0;
-
+        NativeMethods.RECT bounds;
         int hr = NativeMethods.DwmGetWindowAttribute(
             hWnd,
             NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -475,34 +455,62 @@ public sealed class WindowTrackerService : IWindowTracker, IDisposable
 
         if (hr == 0 && dwmRect.Right > dwmRect.Left && dwmRect.Bottom > dwmRect.Top)
         {
-            marginLeft = Math.Clamp(dwmRect.Left - rawRect.Left, 0, 32);
-            marginRight = Math.Clamp(rawRect.Right - dwmRect.Right, 0, 32);
-            marginTop = Math.Clamp(dwmRect.Top - rawRect.Top, 0, 32);
-            marginBottom = Math.Clamp(rawRect.Bottom - dwmRect.Bottom, 0, 32);
+            bounds = dwmRect;
+        }
+        else if (!NativeMethods.GetWindowRect(hWnd, out bounds))
+        {
+            return false;
         }
 
-        return new WindowMargin
+        localLeft = bounds.Left - _originX;
+        localRight = bounds.Right - _originX;
+        localTop = bounds.Top - _originY;
+        localBottom = bounds.Bottom - _originY;
+
+        int width = localRight - localLeft;
+        int height = localBottom - localTop;
+
+        if (isTaskbar ? (width < 20 || height < 20) : (width < 80 || height < 20)) return false;
+        if (localRight <= 0 || localLeft >= _screenWidth || localBottom <= 0 || localTop >= _screenHeight)
+            return false;
+
+        if (!isTaskbar)
         {
-            Left = marginLeft,
-            Right = marginRight,
-            Top = marginTop,
-            Bottom = marginBottom,
-            IsTaskbar = isTaskbar
-        };
+            bool isMaximized = NativeMethods.IsZoomed(hWnd);
+            bool coversMonitor = false;
+            bool atMonitorTop = false;
+
+            IntPtr hMonitor = NativeMethods.MonitorFromWindow(hWnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            if (hMonitor != IntPtr.Zero)
+            {
+                var monInfo = new NativeMethods.MONITORINFO
+                {
+                    cbSize = Marshal.SizeOf<NativeMethods.MONITORINFO>()
+                };
+                if (NativeMethods.GetMonitorInfo(hMonitor, ref monInfo))
+                {
+                    int monW = monInfo.rcMonitor.Right - monInfo.rcMonitor.Left;
+                    int monH = monInfo.rcMonitor.Bottom - monInfo.rcMonitor.Top;
+                    coversMonitor = width >= monW - 40 && height >= monH - 80;
+                    atMonitorTop = bounds.Top <= monInfo.rcMonitor.Top + 2;
+                }
+            }
+
+            isTopDocked = isMaximized || coversMonitor || atMonitorTop;
+        }
+
+        return true;
     }
 
     public void Dispose()
     {
-        if (_systemEventHook != IntPtr.Zero)
+        for (int i = 0; i < _eventHooks.Length; i++)
         {
-            NativeMethods.UnhookWinEvent(_systemEventHook);
-            _systemEventHook = IntPtr.Zero;
-        }
-
-        if (_objectEventHook != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWinEvent(_objectEventHook);
-            _objectEventHook = IntPtr.Zero;
+            if (_eventHooks[i] != IntPtr.Zero)
+            {
+                NativeMethods.UnhookWinEvent(_eventHooks[i]);
+                _eventHooks[i] = IntPtr.Zero;
+            }
         }
     }
 }

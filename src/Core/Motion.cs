@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,13 +13,6 @@ using Point = System.Windows.Point;
 
 namespace Frosty;
 
-             
-                                                                                                     
-                                                                                                      
-                                         
-                                                                                         
-                                                                               
-              
 public static class Motion
 {
     public static bool Enabled { get; set; } = true;
@@ -27,8 +20,6 @@ public static class Motion
     private static readonly Duration ColorDuration = new(TimeSpan.FromMilliseconds(150));
     private static readonly Duration ScaleDuration = new(TimeSpan.FromMilliseconds(120));
     private static readonly Duration ThumbDuration = new(TimeSpan.FromMilliseconds(190));
-
-                                                                                     
 
     public static readonly DependencyProperty HoverBackgroundProperty = Reg<Brush?>("HoverBackground");
     public static readonly DependencyProperty PressedBackgroundProperty = Reg<Brush?>("PressedBackground");
@@ -40,7 +31,6 @@ public static class Motion
 
     public static readonly DependencyProperty HoverScaleProperty = RegD("HoverScale", 1.0);
     public static readonly DependencyProperty PressedScaleProperty = RegD("PressedScale", 1.0);
-                                                                                                                  
     public static readonly DependencyProperty CheckedOffsetXProperty = RegD("CheckedOffsetX", 0.0);
 
     public static Brush? GetHoverBackground(DependencyObject o) => (Brush?)o.GetValue(HoverBackgroundProperty);
@@ -72,8 +62,6 @@ public static class Motion
         DependencyProperty.RegisterAttached(name, typeof(double), typeof(Motion),
             new PropertyMetadata(def, OnStateAttached));
 
-                                                                                        
-
     private sealed class State
     {
         public FrameworkElement Parent = null!;
@@ -81,6 +69,7 @@ public static class Motion
         public SolidColorBrush? BorderBrush;
         public Color NormalBg;
         public Color NormalBorder;
+        public bool CapturedNormal;
         public ScaleTransform Scale = new(1, 1);
         public TranslateTransform Translate = new(0, 0);
         public bool UsesTransform;
@@ -122,42 +111,55 @@ public static class Motion
         st.Initialized = true;
         st.Parent = el.TemplatedParent as FrameworkElement ?? el;
 
-                                                                                                             
+        if (!st.CapturedNormal)
+        {
+            switch (el)
+            {
+                case Border b:
+                    st.NormalBg = ColorOf(b.Background);
+                    st.NormalBorder = ColorOf(b.BorderBrush);
+                    st.BgBrush = new SolidColorBrush(st.NormalBg);
+                    st.BorderBrush = new SolidColorBrush(st.NormalBorder);
+                    break;
+                case Shape s:
+                    st.NormalBg = ColorOf(s.Fill);
+                    st.NormalBorder = ColorOf(s.Stroke);
+                    st.BgBrush = new SolidColorBrush(st.NormalBg);
+                    st.BorderBrush = new SolidColorBrush(st.NormalBorder);
+                    break;
+            }
+
+            bool needsTransform = GetHoverScale(el) != 1.0 || GetPressedScale(el) != 1.0 || GetCheckedOffsetX(el) != 0.0;
+            if (needsTransform)
+            {
+                var group = new TransformGroup();
+                group.Children.Add(st.Scale);
+                group.Children.Add(st.Translate);
+                el.RenderTransform = group;
+                el.RenderTransformOrigin = new Point(0.5, 0.5);
+                st.UsesTransform = true;
+            }
+
+            st.CapturedNormal = true;
+        }
+
         switch (el)
         {
             case Border b:
-                st.NormalBg = ColorOf(b.Background);
-                st.NormalBorder = ColorOf(b.BorderBrush);
-                st.BgBrush = new SolidColorBrush(st.NormalBg);
-                st.BorderBrush = new SolidColorBrush(st.NormalBorder);
-                b.Background = st.BgBrush;
-                b.BorderBrush = st.BorderBrush;
+                if (st.BgBrush != null) b.Background = st.BgBrush;
+                if (st.BorderBrush != null) b.BorderBrush = st.BorderBrush;
                 break;
             case Shape s:
-                st.NormalBg = ColorOf(s.Fill);
-                st.NormalBorder = ColorOf(s.Stroke);
-                st.BgBrush = new SolidColorBrush(st.NormalBg);
-                st.BorderBrush = new SolidColorBrush(st.NormalBorder);
-                s.Fill = st.BgBrush;
-                s.Stroke = st.BorderBrush;
+                if (st.BgBrush != null) s.Fill = st.BgBrush;
+                if (st.BorderBrush != null) s.Stroke = st.BorderBrush;
                 break;
-        }
-
-        bool needsTransform = GetHoverScale(el) != 1.0 || GetPressedScale(el) != 1.0 || GetCheckedOffsetX(el) != 0.0;
-        if (needsTransform)
-        {
-            var group = new TransformGroup();
-            group.Children.Add(st.Scale);
-            group.Children.Add(st.Translate);
-            el.RenderTransform = group;
-            el.RenderTransformOrigin = new Point(0.5, 0.5);
-            st.UsesTransform = true;
         }
 
         st.Handler = (_, _) => Apply(el, st, snap: false);
 
         Hook(st, UIElement.IsMouseOverProperty, typeof(UIElement));
         Hook(st, UIElement.IsKeyboardFocusedProperty, typeof(UIElement));
+        Hook(st, UIElement.IsEnabledProperty, typeof(UIElement));
         if (st.Parent is ToggleButton) Hook(st, ToggleButton.IsCheckedProperty, typeof(ToggleButton));
         if (st.Parent is ButtonBase) Hook(st, ButtonBase.IsPressedProperty, typeof(ButtonBase));
         if (st.Parent is Thumb) Hook(st, Thumb.IsDraggingProperty, typeof(Thumb));
@@ -187,32 +189,29 @@ public static class Motion
 
     private static Color? ColorOfOrNull(Brush? b) => b is SolidColorBrush scb ? scb.Color : null;
 
-                                                                                        
-
     private static void Apply(FrameworkElement el, State st, bool snap)
     {
         FrameworkElement p = st.Parent;
+        bool isEnabled = p.IsEnabled;
 
-        bool pressed = p switch
+        bool pressed = isEnabled && (p switch
         {
             ButtonBase bb => bb.IsPressed,
             Thumb t => t.IsDragging,
             _ => false
-        };
+        });
         bool isChecked = p is ToggleButton tb && tb.IsChecked == true;
-        bool hover = p.IsMouseOver;
-        bool focused = p.IsKeyboardFocused;
+        bool hover = isEnabled && p.IsMouseOver;
+        bool focused = isEnabled && p.IsKeyboardFocused;
 
         bool animate = Enabled && !snap && el.IsLoaded;
 
-              
         Color? bgTarget = null;
         if (pressed) bgTarget = ColorOfOrNull(GetPressedBackground(el)) ?? ColorOfOrNull(GetHoverBackground(el));
         if (bgTarget == null && isChecked) bgTarget = ColorOfOrNull(GetCheckedBackground(el));
         if (bgTarget == null && hover) bgTarget = ColorOfOrNull(GetHoverBackground(el));
         AnimateColor(st.BgBrush, bgTarget ?? st.NormalBg, animate);
 
-                
         Color? brTarget = null;
         if (pressed) brTarget = ColorOfOrNull(GetPressedBorder(el)) ?? ColorOfOrNull(GetHoverBorder(el));
         if (brTarget == null && isChecked) brTarget = ColorOfOrNull(GetCheckedBorder(el));
@@ -243,7 +242,6 @@ public static class Motion
 
         Color current = brush.Color;
 
-                                                                                                   
         if (current.A == 0 && target.A != 0)
         {
             brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
@@ -290,12 +288,6 @@ public static class Motion
         });
     }
 
-                                                                                              
-
-                 
-                                                                                 
-                                                            
-                  
     public static void Reveal(FrameworkElement el, double fromX = 0, double fromY = 10)
     {
         el.Visibility = Visibility.Visible;
@@ -338,7 +330,6 @@ public static class Motion
             tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
     }
 
-                                                                        
     public static void PlayWindowEntrance(FrameworkElement root)
     {
         if (!Enabled) return;

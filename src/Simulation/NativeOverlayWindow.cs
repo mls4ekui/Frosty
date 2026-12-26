@@ -1,19 +1,14 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace Frosty;
 
-             
-                                                       
-                                                                                     
-                                                  
-              
 public sealed class DragCompanionWindow : IDisposable
 {
     private const string CompanionClassName = "Frosty_DragCompanion_v1";
-    public const int CompanionHeight = 148;
-    public const int CompanionBaseOffsetY = 136;                                                                  
+    public const int CompanionHeight = 224;
+    public const int CompanionBaseOffsetY = 212;
 
     private const int SW_HIDE = 0;
     private const int SW_SHOWNOACTIVATE = 4;
@@ -62,6 +57,15 @@ public sealed class DragCompanionWindow : IDisposable
         };
 
         _classAtom = NativeOverlayWindow.Win32.RegisterClassEx(ref wc);
+        if (_classAtom == 0)
+        {
+            int err = Marshal.GetLastWin32Error();
+            if (err != 1410)
+            {
+                AppLogger.Error($"DragCompanionWindow RegisterClassEx failed (error {err})");
+                return;
+            }
+        }
 
         int exStyle = NativeMethods.WS_EX_LAYERED |
                       NativeMethods.WS_EX_TRANSPARENT |
@@ -77,6 +81,12 @@ public sealed class DragCompanionWindow : IDisposable
             0, 0, 256, CompanionHeight,
             IntPtr.Zero, IntPtr.Zero, _hInstance, IntPtr.Zero);
 
+        if (_hwnd == IntPtr.Zero)
+        {
+            AppLogger.Error($"DragCompanionWindow CreateWindowEx failed (error {Marshal.GetLastWin32Error()})");
+            return;
+        }
+
         EnsureBufferWidth(512);
     }
 
@@ -86,9 +96,6 @@ public sealed class DragCompanionWindow : IDisposable
         _originY = originY;
     }
 
-                 
-                                                                                                             
-                  
     public void MoveOrBeginDrag(IntPtr targetHwnd, int localLeft, int localTopY, int localRight, SnowSimulationEngine engine)
     {
         if (_disposed || _hwnd == IntPtr.Zero) return;
@@ -120,7 +127,6 @@ public sealed class DragCompanionWindow : IDisposable
         }
         else
         {
-                                                                                              
             NativeMethods.SetWindowPos(
                 _hwnd,
                 NativeMethods.HWND_TOPMOST,
@@ -131,7 +137,6 @@ public sealed class DragCompanionWindow : IDisposable
         }
     }
 
-                                                                                                                          
     public void RefreshVisualsIfVisible(SnowSimulationEngine engine)
     {
         if (!_isVisible || _disposed || _attachedTargetHwnd == IntPtr.Zero) return;
@@ -188,14 +193,14 @@ public sealed class DragCompanionWindow : IDisposable
         if (requiredWidth <= _bufWidth && _surface != null) return;
 
         DisposeBuffer();
-        _bufWidth = Math.Max(requiredWidth + 128, 512);
+        int newBufWidth = Math.Max(requiredWidth + 128, 512);
 
         var bmi = new NativeOverlayWindow.Win32.BITMAPINFO
         {
             bmiHeader = new NativeOverlayWindow.Win32.BITMAPINFOHEADER
             {
                 biSize = (uint)Marshal.SizeOf<NativeOverlayWindow.Win32.BITMAPINFOHEADER>(),
-                biWidth = _bufWidth,
+                biWidth = newBufWidth,
                 biHeight = -CompanionHeight,
                 biPlanes = 1,
                 biBitCount = 32,
@@ -214,9 +219,26 @@ public sealed class DragCompanionWindow : IDisposable
             NativeOverlayWindow.Win32.ReleaseDC(IntPtr.Zero, screenDc);
         }
 
+        if (_memDc == IntPtr.Zero || _dib == IntPtr.Zero || _bits == IntPtr.Zero)
+        {
+            AppLogger.Error("DragCompanionWindow failed to create DIB buffer.");
+            DisposeBuffer();
+            _bufWidth = 0;
+            return;
+        }
+
         _oldBitmap = NativeOverlayWindow.Win32.SelectObject(_memDc, _dib);
-        var info = new SKImageInfo(_bufWidth, CompanionHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
-        _surface = SKSurface.Create(info, _bits, _bufWidth * 4);
+        var info = new SKImageInfo(newBufWidth, CompanionHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+        _surface = SKSurface.Create(info, _bits, newBufWidth * 4);
+        if (_surface == null)
+        {
+            AppLogger.Error("DragCompanionWindow failed to create SKSurface.");
+            DisposeBuffer();
+            _bufWidth = 0;
+            return;
+        }
+
+        _bufWidth = newBufWidth;
     }
 
     private void DisposeBuffer()
@@ -244,8 +266,8 @@ public sealed class DragCompanionWindow : IDisposable
 
     private static IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (msg == 0x0021) return new IntPtr(3);                                     
-        if (msg == 0x0014) return new IntPtr(1);                 
+        if (msg == 0x0021) return new IntPtr(3);
+        if (msg == 0x0014) return new IntPtr(1);
         return NativeOverlayWindow.Win32.DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
@@ -466,7 +488,8 @@ public sealed class NativeOverlayWindow : IDisposable
     private void PacerLoop(object? state)
     {
         int gen = state is int g ? g : 0;
-        long lastFrameTick = 0;
+        long nextFrameTick = 0;
+        double smoothVsyncMs = 16.67;
 
         while (_pacerRunning && gen == Volatile.Read(ref _pacerGeneration))
         {
@@ -480,26 +503,44 @@ public sealed class NativeOverlayWindow : IDisposable
                 Thread.Sleep(12);
                 nowTick = Stopwatch.GetTimestamp();
             }
+            else if (ms < 35.0)
+            {
+                smoothVsyncMs = smoothVsyncMs * 0.8 + ms * 0.2;
+            }
 
             if (!_pacerRunning || gen != Volatile.Read(ref _pacerGeneration)) break;
 
             int desiredFps = _lowPowerMode ? 15 : _targetFps;
-            if (desiredFps > 0 && lastFrameTick > 0)
+            if (desiredFps > 0)
             {
-                double elapsedMs = (nowTick - lastFrameTick) * 1000.0 / Stopwatch.Frequency;
-                double minIntervalMs = (1000.0 / desiredFps) - 1.2;
-                if (elapsedMs < minIntervalMs)
+                long intervalTicks = (long)(Stopwatch.Frequency / (double)desiredFps);
+                long halfVsyncTicks = (long)(smoothVsyncMs * 0.5 * Stopwatch.Frequency / 1000.0);
+
+                if (nextFrameTick == 0)
+                {
+                    nextFrameTick = nowTick;
+                }
+                else if (nowTick + halfVsyncTicks < nextFrameTick)
                 {
                     continue;
                 }
+
+                nextFrameTick += intervalTicks;
+                if (nowTick - nextFrameTick > intervalTicks * 2)
+                {
+                    nextFrameTick = nowTick + intervalTicks;
+                }
+            }
+            else
+            {
+                nextFrameTick = 0;
             }
 
-            IntPtr hwnd = _hwnd;
+            IntPtr hwnd = Volatile.Read(ref _hwnd);
             if (hwnd == IntPtr.Zero) break;
 
             if (Interlocked.CompareExchange(ref _framePending, 1, 0) == 0)
             {
-                lastFrameTick = nowTick;
                 if (!Win32.PostMessage(hwnd, WM_APP_FRAME, IntPtr.Zero, IntPtr.Zero))
                 {
                     Interlocked.Exchange(ref _framePending, 0);
@@ -683,23 +724,7 @@ public sealed class NativeOverlayWindow : IDisposable
     private void Log(string message)
     {
         if (_logCount++ > 30) return;
-        try
-        {
-            string dir = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Frosty");
-            System.IO.Directory.CreateDirectory(dir);
-            string logFile = System.IO.Path.Combine(dir, "overlay_log.txt");
-            if (System.IO.File.Exists(logFile) && new System.IO.FileInfo(logFile).Length > 65536)
-            {
-                System.IO.File.WriteAllText(logFile, string.Empty);
-            }
-            System.IO.File.AppendAllText(
-                logFile,
-                $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
-        }
-        catch
-        {
-        }
+        AppLogger.Info($"[Overlay] {message}");
     }
 
     public void Dispose()
@@ -710,9 +735,7 @@ public sealed class NativeOverlayWindow : IDisposable
         _isShown = false;
         _disposed = true;
 
-        IntPtr hwnd = _hwnd;
-        _hwnd = IntPtr.Zero;
-
+        IntPtr hwnd = Interlocked.Exchange(ref _hwnd, IntPtr.Zero);
         if (hwnd != IntPtr.Zero)
         {
             Win32.DestroyWindow(hwnd);

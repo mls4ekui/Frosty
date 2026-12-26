@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.IO;
-using System.Reflection;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -36,8 +35,9 @@ public static class AppIcon
         {
             if (_frames != null) return _frames;
 
+            using var stream = new MemoryStream(ReadIconBytes(), writable: false);
             var decoder = BitmapDecoder.Create(
-                new MemoryStream(ReadIconBytes(), writable: false),
+                stream,
                 BitmapCreateOptions.PreservePixelFormat,
                 BitmapCacheOption.OnLoad);
 
@@ -78,10 +78,9 @@ public static class AppIcon
         return best ?? largest ?? frames[0];
     }
 
-    public static (Icon Icon, IntPtr Handle) CreateIcon(int size)
+    public static Icon CreateIcon(int size)
     {
         using var stream = new MemoryStream(ReadIconBytes(), writable: false);
-        var icon = new Icon(stream);
-        return ((Icon)icon.Clone(), IntPtr.Zero);
+        return new Icon(stream, size, size);
     }
 }

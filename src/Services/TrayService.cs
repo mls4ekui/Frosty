@@ -1,10 +1,12 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace Frosty;
 
 public sealed class TrayService : IDisposable
 {
+    private const string ExitItemTag = "Exit";
+
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _contextMenu;
     private readonly SnowSimulationEngine _engine;
@@ -12,8 +14,9 @@ public sealed class TrayService : IDisposable
     private readonly Action _onManualPauseToggle;
     private readonly Action _onExit;
     private readonly Action<SnowPreset>? _onSelectPreset;
-    private readonly IntPtr _iconHandle;
     private readonly Icon _trayIcon;
+    private readonly Font _regularFont;
+    private readonly Font _boldFont;
 
     private ToolStripMenuItem? _settingsMenuItem;
     private ToolStripMenuItem? _pauseMenuItem;
@@ -44,7 +47,9 @@ public sealed class TrayService : IDisposable
 
         TryEnableWin32DarkModeMenus();
 
-        (_trayIcon, _iconHandle) = AppIcon.CreateIcon(32);
+        _regularFont = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        _boldFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        _trayIcon = AppIcon.CreateIcon(32);
         _contextMenu = BuildCompactContextMenu();
 
         _notifyIcon = new NotifyIcon
@@ -132,13 +137,13 @@ public sealed class TrayService : IDisposable
         StylePresetItem(_presetCyberItem, Loc.Tr("Киберпанк", "Cyberpunk"), activePreset == SnowPreset.Cyber);
     }
 
-    private static void StylePresetItem(ToolStripMenuItem? item, string baseLabel, bool isActive)
+    private void StylePresetItem(ToolStripMenuItem? item, string baseLabel, bool isActive)
     {
         if (item == null) return;
         item.Checked = false;
         item.Text = isActive ? $"●  {baseLabel}" : $"    {baseLabel}";
         item.ForeColor = isActive ? Color.FromArgb(56, 189, 248) : Color.FromArgb(243, 244, 246);
-        item.Font = new Font("Segoe UI", 9.5f, isActive ? FontStyle.Bold : FontStyle.Regular);
+        item.Font = isActive ? _boldFont : _regularFont;
     }
 
     public void UpdatePauseMenuText(bool isManualPaused)
@@ -159,7 +164,7 @@ public sealed class TrayService : IDisposable
         }
         else if (isAutoPaused)
         {
-            _pauseMenuItem.Text = Loc.Tr("На автопаузе (запущена игра)", "Auto-paused (fullscreen app)");
+            _pauseMenuItem.Text = Loc.Tr("На автопаузе (клик — пауза вручную)", "Auto-paused (click to pause manually)");
         }
         else
         {
@@ -175,13 +180,13 @@ public sealed class TrayService : IDisposable
             ShowImageMargin = false,
             BackColor = Color.FromArgb(15, 23, 38),
             ForeColor = Color.FromArgb(243, 244, 246),
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+            Font = _regularFont,
             Padding = new Padding(1, 4, 1, 3)
         };
 
         _settingsMenuItem = new ToolStripMenuItem("Пульт снега (Настройки)", null, (_, _) => _onOpenSettings())
         {
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Font = _boldFont,
             ForeColor = Color.FromArgb(56, 189, 248),
             Padding = new Padding(10, 5, 10, 5)
         };
@@ -232,6 +237,7 @@ public sealed class TrayService : IDisposable
 
         _exitMenuItem = new ToolStripMenuItem("Выход", null, (_, _) => _onExit())
         {
+            Tag = ExitItemTag,
             ForeColor = Color.FromArgb(248, 113, 113),
             Padding = new Padding(10, 5, 10, 5)
         };
@@ -245,6 +251,7 @@ public sealed class TrayService : IDisposable
         return new ToolStripMenuItem(label, null, (_, _) => _onSelectPreset?.Invoke(preset))
         {
             ForeColor = Color.FromArgb(243, 244, 246),
+            Font = _regularFont,
             Padding = new Padding(8, 4, 8, 4)
         };
     }
@@ -269,7 +276,6 @@ public sealed class TrayService : IDisposable
             using var borderPen = new Pen(Color.FromArgb(34, 48, 71), 1f);
             g.DrawRectangle(borderPen, r);
 
-            // Верхний голубой кант 2px, как у окон на сайте
             using var topAccent = new SolidBrush(Color.FromArgb(56, 189, 248));
             g.FillRectangle(topAccent, 0, 0, e.ToolStrip.Width, 2);
         }
@@ -280,7 +286,7 @@ public sealed class TrayService : IDisposable
             var rect = new Rectangle(2, 0, e.Item.Width - 4, e.Item.Height);
             if (e.Item.Selected)
             {
-                bool isExit = e.Item.ForeColor.R > 230 && e.Item.ForeColor.G < 130;
+                bool isExit = Equals(e.Item.Tag, ExitItemTag);
                 using var bg = new SolidBrush(isExit ? Color.FromArgb(48, 225, 29, 72) : Color.FromArgb(23, 34, 54));
                 using var br = new Pen(isExit ? Color.FromArgb(225, 29, 72) : Color.FromArgb(56, 189, 248), 1f);
                 using var bar = new SolidBrush(isExit ? Color.FromArgb(225, 29, 72) : Color.FromArgb(56, 189, 248));
@@ -294,8 +300,6 @@ public sealed class TrayService : IDisposable
         {
             if (e.Item is ToolStripMenuItem item)
             {
-                // Рисуем текст сами и центрируем по всей высоте пункта: штатная раскладка
-                // с большими Padding и нестандартным шрифтом поднимает текст вверх.
                 Color color = item.Selected ? Color.White : item.ForeColor;
                 if (!item.Enabled) color = Color.FromArgb(107, 114, 128);
 
@@ -352,9 +356,7 @@ public sealed class TrayService : IDisposable
         _notifyIcon.Dispose();
         _contextMenu.Dispose();
         _trayIcon.Dispose();
-        if (_iconHandle != IntPtr.Zero)
-        {
-            NativeMethods.DestroyIcon(_iconHandle);
-        }
+        _regularFont.Dispose();
+        _boldFont.Dispose();
     }
 }
