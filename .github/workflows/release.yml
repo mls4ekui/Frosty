@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - main
+    paths:
+      - 'RELEASE_NOTES.md'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,31 +20,73 @@ jobs:
     steps:
       - name: Скачиваем код репозитория
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Определяем версию релиза
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+            $ver = $tag.TrimStart('v', 'V')
+            $shouldRelease = "true"
+          } else {
+            [xml]$proj = Get-Content -Path "src/Frosty.csproj" -Raw
+            $ver = ($proj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1).Trim()
+            if ([string]::IsNullOrWhiteSpace($ver)) {
+              throw "Не удалось прочитать <Version> из src/Frosty.csproj"
+            }
+            $tag = "v$ver"
+            $existingTag = git tag -l $tag
+            if ($existingTag -and "${{ github.event_name }}" -ne "workflow_dispatch") {
+              Write-Host "Тег $tag уже существует, пропускаем создание релиза."
+              $shouldRelease = "false"
+            } else {
+              $shouldRelease = "true"
+            }
+          }
+          $parts = $ver.Split('.')
+          $fourPart = if ($parts.Length -eq 3) { "$ver.0" } else { $ver }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "four_part=$fourPart" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "should_release=$shouldRelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Устанавливаем .NET 10 SDK
+        if: steps.meta.outputs.should_release == 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
 
       - name: Запускаем тесты
+        if: steps.meta.outputs.should_release == 'true'
         run: dotnet test tests/Frosty.Tests/Frosty.Tests.csproj -c Release
 
       - name: Собираем однофайловый Frosty.exe
+        if: steps.meta.outputs.should_release == 'true'
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart('v', 'V')
-          dotnet publish src/Frosty.csproj -c Release -r win-x64 --self-contained true -p:Version=$ver -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
+          dotnet publish src/Frosty.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.meta.outputs.ver }} -p:AssemblyVersion=${{ steps.meta.outputs.four_part }} -p:FileVersion=${{ steps.meta.outputs.four_part }} -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
 
       - name: Генерируем SHA-256 контрольную сумму
+        if: steps.meta.outputs.should_release == 'true'
         shell: pwsh
         run: |
           $hash = (Get-FileHash ./publish/Frosty.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -Path ./publish/Frosty.exe.sha256 -Value "$hash  Frosty.exe" -NoNewline
 
       - name: Создаем релиз и прикрепляем Frosty.exe
+        if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          target_commitish: ${{ github.sha }}
           files: |
             ./publish/Frosty.exe
             ./publish/Frosty.exe.sha256
-          draft: true
+          fail_on_unmatched_files: true
+          draft: false
+          make_latest: true

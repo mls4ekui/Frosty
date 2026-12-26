@@ -36,7 +36,7 @@ public static class AppConfig
         {
         }
 
-        return "1.2.0";
+        return "1.2.1";
     }
 
     public static void OpenUrl(string url)
