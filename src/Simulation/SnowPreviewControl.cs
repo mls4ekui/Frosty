@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -65,10 +65,27 @@ public sealed class PreviewWindowTracker : IWindowTracker
 public sealed class SnowPreviewControl : SKElement
 {
     private const double ReferenceArea = 1920.0 * 1080.0;
+    private static readonly float[] MockLineWidths = { 0.78f, 0.55f, 0.66f, 0.40f };
+    private static readonly SKColor[] BgColors = { new(10, 16, 29), new(14, 24, 43), new(6, 10, 18) };
+    private static readonly float[] BgStops = { 0f, 0.65f, 1f };
 
     private readonly PreviewWindowTracker _tracker = new();
     private readonly Stopwatch _clock = new();
 
+    private readonly SKPaint _linePaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(51, 65, 85, 130) };
+    private readonly SKPaint _topBarPaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(56, 189, 248) };
+    private readonly SKPaint _titlePaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(21, 32, 51) };
+    private readonly SKPaint _bodyPaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(15, 23, 38) };
+    private readonly SKPaint _borderPaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Style = SKPaintStyle.Stroke, Color = new SKColor(34, 48, 71, 220) };
+    private readonly SKPaint _tbPaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(10, 16, 28) };
+    private readonly SKPaint _tbBorderPaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(34, 48, 71) };
+    private readonly SKPaint _iconPaint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(56, 189, 248, 200) };
+    private readonly SKPaint _icon2Paint = new() { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(34, 48, 71, 200) };
+    private readonly SKPaint _bgPaint = new() { BlendMode = SKBlendMode.DstOver };
+    private SKShader? _bgShader;
+    private int _cachedBgH = -1;
+
+    private Window? _hostWindow;
     private SnowSimulationEngine? _engine;
     private AppSettings? _pendingSettings;
     private int _pxWidth;
@@ -82,8 +99,8 @@ public sealed class SnowPreviewControl : SKElement
 
     public SnowPreviewControl()
     {
-        Loaded += (_, _) => Start();
-        Unloaded += (_, _) => Stop();
+        Loaded += OnControlLoaded;
+        Unloaded += OnControlUnloaded;
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) Start(); else Stop();
@@ -93,6 +110,51 @@ public sealed class SnowPreviewControl : SKElement
         MouseLeftButtonUp += OnLeftUp;
         MouseRightButtonDown += OnRightDown;
         MouseRightButtonUp += OnRightUp;
+        LostMouseCapture += OnLostMouseCapture;
+    }
+
+    private void OnControlLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachHostWindow();
+        Start();
+    }
+
+    private void OnControlUnloaded(object sender, RoutedEventArgs e)
+    {
+        DetachHostWindow();
+        Stop();
+    }
+
+    private void AttachHostWindow()
+    {
+        DetachHostWindow();
+        _hostWindow = Window.GetWindow(this);
+        if (_hostWindow != null)
+        {
+            _hostWindow.StateChanged += OnHostWindowStateChanged;
+        }
+    }
+
+    private void DetachHostWindow()
+    {
+        if (_hostWindow != null)
+        {
+            _hostWindow.StateChanged -= OnHostWindowStateChanged;
+            _hostWindow = null;
+        }
+    }
+
+    private void OnHostWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (_hostWindow == null) return;
+        if (_hostWindow.WindowState == WindowState.Minimized)
+        {
+            Stop();
+        }
+        else if (IsLoaded && IsVisible)
+        {
+            Start();
+        }
     }
 
     public void ApplySettings(AppSettings settings)
@@ -105,14 +167,31 @@ public sealed class SnowPreviewControl : SKElement
 
     public void Shutdown()
     {
+        DetachHostWindow();
         Stop();
         _engine?.Dispose();
         _engine = null;
+
+        _bgPaint.Shader = null;
+        _bgShader?.Dispose();
+        _bgShader = null;
+
+        _linePaint.Dispose();
+        _topBarPaint.Dispose();
+        _titlePaint.Dispose();
+        _bodyPaint.Dispose();
+        _borderPaint.Dispose();
+        _tbPaint.Dispose();
+        _tbBorderPaint.Dispose();
+        _iconPaint.Dispose();
+        _icon2Paint.Dispose();
+        _bgPaint.Dispose();
     }
 
     private void Start()
     {
         if (_running || !IsLoaded || !IsVisible) return;
+        if (_hostWindow != null && _hostWindow.WindowState == WindowState.Minimized) return;
         _running = true;
         _clock.Restart();
         _lastFrame = TimeSpan.Zero;
@@ -230,6 +309,13 @@ public sealed class SnowPreviewControl : SKElement
         e.Handled = true;
     }
 
+    private void OnLostMouseCapture(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_engine == null || !_engine.HasActiveInteraction) return;
+        var (x, y) = LocalCursor();
+        _engine.OnMouseUp(x, y);
+    }
+
     private void OnRightDown(object sender, MouseButtonEventArgs e)
     {
         if (_engine == null) return;
@@ -268,6 +354,22 @@ public sealed class SnowPreviewControl : SKElement
         canvas.Restore();
     }
 
+    private void EnsureBgShader(int h)
+    {
+        if (_cachedBgH == h && _bgShader != null) return;
+
+        _bgPaint.Shader = null;
+        _bgShader?.Dispose();
+        _bgShader = SKShader.CreateLinearGradient(
+            new SKPoint(0, 0),
+            new SKPoint(0, h),
+            BgColors,
+            BgStops,
+            SKShaderTileMode.Clamp);
+        _bgPaint.Shader = _bgShader;
+        _cachedBgH = h;
+    }
+
     private void DrawMockDesktopBehind(SKCanvas canvas, int w, int h)
     {
         if (_tracker.Window.Handle == IntPtr.Zero) return;
@@ -276,67 +378,36 @@ public sealed class SnowPreviewControl : SKElement
         TrackedSurface bar = _tracker.Taskbar;
         float u = Math.Max(1f, h / 380f);
 
-        using (var line = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(51, 65, 85, 130) })
+        float lx = win.Left + 16 * u;
+        float ly = win.TopY + 40 * u;
+        float maxW = win.Right - win.Left - 32 * u;
+        foreach (float k in MockLineWidths)
         {
-            float lx = win.Left + 16 * u;
-            float ly = win.TopY + 40 * u;
-            float maxW = win.Right - win.Left - 32 * u;
-            float[] widths = { 0.78f, 0.55f, 0.66f, 0.40f };
-            foreach (float k in widths)
-            {
-                if (ly + 6 * u > win.BottomY - 6 * u) break;
-                canvas.DrawRect(lx, ly, maxW * k, 6 * u, line);
-                ly += 16 * u;
-            }
+            if (ly + 6 * u > win.BottomY - 6 * u) break;
+            canvas.DrawRect(lx, ly, maxW * k, 6 * u, _linePaint);
+            ly += 16 * u;
         }
 
-        using (var topBar = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(56, 189, 248) })
+        canvas.DrawRect(win.Left, win.TopY, win.Right - win.Left, 2 * u, _topBarPaint);
+        canvas.DrawRect(win.Left, win.TopY + 2 * u, win.Right - win.Left, 26 * u, _titlePaint);
+
+        _borderPaint.StrokeWidth = 1.2f * u;
+        var rect = new SKRect(win.Left, win.TopY, win.Right, win.BottomY + 12 * u);
+        canvas.DrawRect(rect, _borderPaint);
+        canvas.DrawRect(rect, _bodyPaint);
+
+        canvas.DrawRect(0, bar.TopY, w, 1.2f * u, _tbBorderPaint);
+        canvas.DrawRect(0, bar.TopY, w, h - bar.TopY, _tbPaint);
+
+        float cy = bar.TopY + (h - bar.TopY) / 2f;
+        float s = Math.Min(16f * u, (h - bar.TopY) * 0.42f);
+        for (int i = 0; i < 4; i++)
         {
-            canvas.DrawRect(win.Left, win.TopY, win.Right - win.Left, 2 * u, topBar);
+            float x = w / 2f - 2.2f * s + i * 1.6f * s;
+            canvas.DrawRect(x, cy - s / 2f, s, s, i == 0 ? _iconPaint : _icon2Paint);
         }
 
-        using (var title = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(21, 32, 51) })
-        {
-            canvas.DrawRect(win.Left, win.TopY + 2 * u, win.Right - win.Left, 26 * u, title);
-        }
-
-        using (var body = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(15, 23, 38) })
-        using (var border = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Style = SKPaintStyle.Stroke, StrokeWidth = 1.2f * u, Color = new SKColor(34, 48, 71, 220) })
-        {
-            var rect = new SKRect(win.Left, win.TopY, win.Right, win.BottomY + 12 * u);
-            canvas.DrawRect(rect, border);
-            canvas.DrawRect(rect, body);
-        }
-
-        using (var tb = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(10, 16, 28) })
-        using (var tbBorder = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(34, 48, 71) })
-        {
-            canvas.DrawRect(0, bar.TopY, w, 1.2f * u, tbBorder);
-            canvas.DrawRect(0, bar.TopY, w, h - bar.TopY, tb);
-        }
-
-        using (var icon = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(56, 189, 248, 200) })
-        using (var icon2 = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOver, Color = new SKColor(34, 48, 71, 200) })
-        {
-            float cy = bar.TopY + (h - bar.TopY) / 2f;
-            float s = Math.Min(16f * u, (h - bar.TopY) * 0.42f);
-            for (int i = 0; i < 4; i++)
-            {
-                float x = w / 2f - 2.2f * s + i * 1.6f * s;
-                canvas.DrawRect(x, cy - s / 2f, s, s, i == 0 ? icon : icon2);
-            }
-        }
-
-        using var bg = new SKPaint
-        {
-            BlendMode = SKBlendMode.DstOver,
-            Shader = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0),
-                new SKPoint(0, h),
-                new[] { new SKColor(10, 16, 29), new SKColor(14, 24, 43), new SKColor(6, 10, 18) },
-                new[] { 0f, 0.65f, 1f },
-                SKShaderTileMode.Clamp)
-        };
-        canvas.DrawRect(0, 0, w, h, bg);
+        EnsureBgShader(h);
+        canvas.DrawRect(0, 0, w, h, _bgPaint);
     }
 }
